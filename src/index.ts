@@ -1,0 +1,129 @@
+#!/usr/bin/env node
+import { Command } from 'commander';
+import inquirer from 'inquirer';
+import chalk from 'chalk';
+import config from './config.js';
+import { AdoClient } from './ado.js';
+import { GitClient } from './git.js';
+
+const program = new Command();
+
+program
+    .name('ado-gh-bridge')
+    .description('Bridge Azure DevOps contributions to GitHub')
+    .version('1.0.0');
+
+program.command('init')
+    .description('Initialize configuration')
+    .action(async () => {
+        const answers = await inquirer.prompt([
+            {
+                type: 'input',
+                name: 'adoOrgUrl',
+                message: 'Azure DevOps Organization URL (e.g., https://dev.azure.com/myorg):',
+                default: config.get('adoOrgUrl')
+            },
+            {
+                type: 'password',
+                name: 'adoPat',
+                message: 'Azure DevOps PAT:',
+                default: config.get('adoPat')
+            },
+            {
+                type: 'input',
+                name: 'adoProject',
+                message: 'Azure DevOps Project Name:',
+                default: config.get('adoProject')
+            },
+            {
+                type: 'input',
+                name: 'adoEmail',
+                message: 'Your Azure DevOps Email (to filter commits):',
+                default: config.get('adoEmail')
+            },
+            {
+                type: 'input',
+                name: 'adoRepos',
+                message: 'Repositories to sync (comma separated):',
+                default: config.get('adoRepos').join(',')
+            },
+            {
+                type: 'input',
+                name: 'githubRepoPath',
+                message: 'Local path to the shadow GitHub repository:',
+                default: config.get('githubRepoPath')
+            }
+        ]);
+
+        config.set('adoOrgUrl', answers.adoOrgUrl);
+        config.set('adoPat', answers.adoPat);
+        config.set('adoProject', answers.adoProject);
+        config.set('adoEmail', answers.adoEmail);
+        config.set('adoRepos', answers.adoRepos.split(',').map((s: string) => s.trim()));
+        config.set('githubRepoPath', answers.githubRepoPath);
+
+        console.log(chalk.green('Configuration saved!'));
+    });
+
+program.command('sync')
+    .description('Sync contributions')
+    .action(async () => {
+        try {
+            console.log(chalk.blue('Starting sync...'));
+
+            const adoClient = new AdoClient();
+            const gitClient = new GitClient();
+
+            await gitClient.ensureRepo();
+
+            const lastSync = new Date(config.get('lastSyncDate'));
+            console.log(`Fetching commits since ${lastSync.toISOString()}...`);
+
+            const repos = config.get('adoRepos');
+            const email = config.get('adoEmail');
+            let totalCommits = 0;
+
+            for (const repoName of repos) {
+                console.log(`Processing repo: ${repoName}`);
+                try {
+                    const commits = await adoClient.getCommits(repoName, lastSync);
+
+                    // Filter by email and sort by date (oldest first)
+                    const myCommits = commits
+                        .filter(c => c.author?.email === email || c.committer?.email === email)
+                        .sort((a, b) => {
+                            const dateA = a.author?.date ? new Date(a.author.date).getTime() : 0;
+                            const dateB = b.author?.date ? new Date(b.author.date).getTime() : 0;
+                            return dateA - dateB;
+                        });
+
+                    console.log(`Found ${myCommits.length} new commits in ${repoName}`);
+
+                    for (const commit of myCommits) {
+                        if (commit.author?.date) {
+                            const date = new Date(commit.author.date);
+                            const message = `Contribution from ${repoName}: ${commit.comment || 'No message'}`;
+                            await gitClient.createDummyCommit(date, message);
+                            totalCommits++;
+                        }
+                    }
+                } catch (error: any) {
+                    console.error(chalk.red(`Error processing ${repoName}: ${error.message}`));
+                }
+            }
+
+            if (totalCommits > 0) {
+                console.log(chalk.blue(`Pushing ${totalCommits} commits to GitHub...`));
+                await gitClient.push();
+                config.set('lastSyncDate', new Date().toISOString());
+                console.log(chalk.green('Sync complete!'));
+            } else {
+                console.log(chalk.yellow('No new contributions found.'));
+            }
+
+        } catch (error: any) {
+            console.error(chalk.red(`Sync failed: ${error.message}`));
+        }
+    });
+
+program.parse();

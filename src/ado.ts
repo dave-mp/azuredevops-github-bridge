@@ -50,12 +50,15 @@ export class AdoClient {
         // For now, let's fetch and filter.
         // Note: GitQueryCommitsCriteria can filter by author and fromDate.
 
-        const searchCriteria = {
+        const authorName = config.get('adoAuthorName');
+        const searchCriteria: any = {
             fromDate: fromDate.toISOString(),
-            itemVersion: { version: "main" }, // Default to main branch for now? Or iterate all?
-            // author: "Me" // This usually requires the exact display name or email. 
-            // Better to fetch and filter if we don't know the exact ADO user string.
+            itemVersion: { version: config.get('adoBranch') },
         };
+
+        if (authorName) {
+            searchCriteria.author = authorName;
+        }
 
         const commits = await api.getCommits(repo.id, searchCriteria);
 

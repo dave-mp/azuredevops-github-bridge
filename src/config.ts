@@ -4,6 +4,8 @@ interface ConfigSchema {
     adoPat: string;
     adoOrgUrl: string;
     adoProject: string; // Optional, if not provided, searches all projects
+    adoBranch: string; // Branch to search commits in
+    adoAuthorName: string; // Author name to filter by (server-side)
     adoEmail: string; // Email to filter commits by
     adoRepos: string[]; // List of repo names to sync
     githubPat: string;
@@ -17,6 +19,8 @@ const config = new Conf<ConfigSchema>({
         adoPat: '',
         adoOrgUrl: '',
         adoProject: '',
+        adoBranch: 'main',
+        adoAuthorName: '',
         adoEmail: '',
         adoRepos: [],
         githubPat: '',

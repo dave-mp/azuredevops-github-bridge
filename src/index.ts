@@ -37,6 +37,18 @@ program.command('init')
             },
             {
                 type: 'input',
+                name: 'adoBranch',
+                message: 'Branch to sync (default: main):',
+                default: config.get('adoBranch')
+            },
+            {
+                type: 'input',
+                name: 'adoAuthorName',
+                message: 'Author Name to filter by (optional, for server-side filtering):',
+                default: config.get('adoAuthorName')
+            },
+            {
+                type: 'input',
                 name: 'adoEmail',
                 message: 'Your Azure DevOps Email (to filter commits):',
                 default: config.get('adoEmail')
@@ -58,6 +70,8 @@ program.command('init')
         config.set('adoOrgUrl', answers.adoOrgUrl);
         config.set('adoPat', answers.adoPat);
         config.set('adoProject', answers.adoProject);
+        config.set('adoBranch', answers.adoBranch);
+        config.set('adoAuthorName', answers.adoAuthorName);
         config.set('adoEmail', answers.adoEmail);
         config.set('adoRepos', answers.adoRepos.split(',').map((s: string) => s.trim()));
         config.set('githubRepoPath', answers.githubRepoPath);
@@ -67,7 +81,8 @@ program.command('init')
 
 program.command('sync')
     .description('Sync contributions')
-    .action(async () => {
+    .option('--reset', 'Reset the sync history to start from scratch')
+    .action(async (options) => {
         try {
             console.log(chalk.blue('Starting sync...'));
 
@@ -75,6 +90,11 @@ program.command('sync')
             const gitClient = new GitClient();
 
             await gitClient.ensureRepo();
+
+            if (options.reset) {
+                console.log(chalk.yellow('Resetting sync history...'));
+                config.set('lastSyncDate', new Date(0).toISOString());
+            }
 
             const lastSync = new Date(config.get('lastSyncDate'));
             console.log(`Fetching commits since ${lastSync.toISOString()}...`);
@@ -88,9 +108,19 @@ program.command('sync')
                 try {
                     const commits = await adoClient.getCommits(repoName, lastSync);
 
-                    // Filter by email and sort by date (oldest first)
+                    // Filter by email/author and sort by date (oldest first)
                     const myCommits = commits
-                        .filter(c => c.author?.email === email || c.committer?.email === email)
+                        .filter(c => {
+                            // If server-side filtering was done by author name, we can trust it, 
+                            // but let's double check if email is also provided.
+                            // If authorName is provided, we assume the API returned correct commits.
+                            // If not, we fall back to email check.
+                            const authorName = config.get('adoAuthorName');
+                            if (authorName) return true; // Trust server-side filter
+
+                            const email = config.get('adoEmail');
+                            return c.author?.email === email || c.committer?.email === email;
+                        })
                         .sort((a, b) => {
                             const dateA = a.author?.date ? new Date(a.author.date).getTime() : 0;
                             const dateB = b.author?.date ? new Date(b.author.date).getTime() : 0;

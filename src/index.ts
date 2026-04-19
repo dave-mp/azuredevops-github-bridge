@@ -103,6 +103,13 @@ program.command('sync')
             const email = config.get('adoEmail');
             let totalCommits = 0;
 
+            // Load existing commit messages for dedup when resetting
+            let existingMessages: Set<string> | undefined;
+            if (options.reset) {
+                existingMessages = await gitClient.getExistingMessages();
+                console.log(`Found ${existingMessages.size} existing commits in shadow repo for dedup.`);
+            }
+
             for (const repoName of repos) {
                 console.log(`Processing repo: ${repoName}`);
                 try {
@@ -111,7 +118,7 @@ program.command('sync')
                     // Filter by email/author and sort by date (oldest first)
                     const myCommits = commits
                         .filter(c => {
-                            // If server-side filtering was done by author name, we can trust it, 
+                            // If server-side filtering was done by author name, we can trust it,
                             // but let's double check if email is also provided.
                             // If authorName is provided, we assume the API returned correct commits.
                             // If not, we fall back to email check.
@@ -129,13 +136,24 @@ program.command('sync')
 
                     console.log(`Found ${myCommits.length} new commits in ${repoName}`);
 
+                    let skipped = 0;
                     for (const commit of myCommits) {
                         if (commit.author?.date) {
                             const date = new Date(commit.author.date);
                             const message = `Contribution from ${repoName}: ${commit.comment || 'No message'}`;
+
+                            if (existingMessages?.has(message)) {
+                                skipped++;
+                                continue;
+                            }
+
                             await gitClient.createDummyCommit(date, message);
                             totalCommits++;
                         }
+                    }
+
+                    if (skipped > 0) {
+                        console.log(chalk.yellow(`Skipped ${skipped} duplicate commits in ${repoName}.`));
                     }
                 } catch (error: any) {
                     console.error(chalk.red(`Error processing ${repoName}: ${error.message}`));

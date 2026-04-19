@@ -38,6 +38,15 @@ export class GitClient {
         await this.git.env(env).commit(message, { '--allow-empty': null });
     }
 
+    async getExistingMessages(): Promise<Set<string>> {
+        const log = await this.git.log();
+        const messages = new Set<string>();
+        for (const entry of log.all) {
+            messages.add(entry.message);
+        }
+        return messages;
+    }
+
     async push() {
         await this.git.push();
     }
